@@ -29,6 +29,7 @@ export type * from './credential-type-availability';
 export type * from './instance-type-access';
 export type * from './project-type-access';
 export type * from './project-policies';
+export type * from './team-project-type-access';
 export type * from './type-usage';
 export type * from './transfer-preview';
 export type * from './transfer-result';
@@ -614,6 +615,7 @@ export {
 	InstanceAiVerifySandboxRequest,
 	InstanceAiVerifySearchRequest,
 	instanceAiEvalSeedDataTableSchema,
+	instanceAiEvalAgentRunOptionsSchema,
 	instanceAiEvalSeedAgentSchema,
 	instanceAiEvalSeedFolderSchema,
 	instanceAiEvalSeedArtifactIdSchema,
@@ -813,6 +815,10 @@ export type {
 	InstanceAiEvalAgentExecutionResult,
 	InstanceAiEvalAgentThreadEcho,
 	InstanceAiEvalAgentThreadTurn,
+	InstanceAiEvalAgentRunOptions,
+	InstanceAiEvalAgentMemoryState,
+	InstanceAiEvalAgentMemoryTask,
+	InstanceAiEvalAgentSideCallUsage,
 	InstanceAiEvalSeedWorkflow,
 	InstanceAiEvalSeedDataTable,
 	InstanceAiEvalSeedAgent,
