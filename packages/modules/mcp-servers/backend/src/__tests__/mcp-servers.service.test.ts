@@ -11,6 +11,7 @@ import type { McpServerToolRepository } from '../database/repositories/mcp-serve
 import { McpServerNotFoundError } from '../errors/mcp-server-not-found.error';
 import { McpServerUrlReservedError } from '../errors/mcp-server-url-reserved.error';
 import { McpServerUrlTakenError } from '../errors/mcp-server-url-taken.error';
+import type { McpServerFilePort } from '../ports/file.port';
 import type { RefreshTokenPort } from '../ports/refresh-token.port';
 import type { McpServerDraftsService } from '../services/mcp-server-drafts.service';
 import type { McpServerProtectedResource } from '../services/mcp-server-protected-resource.service';
@@ -52,6 +53,8 @@ function setup() {
 	const refreshTokens = mock<RefreshTokenPort>();
 	const drafts = mock<McpServerDraftsService>();
 	const publishing = mock<McpServerPublishService>();
+	const files = mock<McpServerFilePort>();
+	files.countByServers.mockResolvedValue(new Map());
 
 	servers.findInProject.mockResolvedValue(serverRow());
 	// Each save writes the changes to a new draft.
@@ -63,9 +66,13 @@ function setup() {
 			: undefined,
 	}));
 	resources.serverUrl.mockImplementation(({ slug }) => `https://n8n.test/mcp-servers/${slug}`);
-	resources.publishedUrl.mockImplementation(({ publishedSlug }) =>
-		publishedSlug === null ? null : `https://n8n.test/mcp-servers/${publishedSlug}`,
+	resources.previewUrl.mockImplementation(
+		({ slug }) => `https://n8n.test/mcp-servers/${slug}/preview`,
 	);
+	resources.urlsOf.mockImplementation(async ({ slug, publishedSlug }) => [
+		...(publishedSlug === null ? [] : [`https://n8n.test/mcp-servers/${publishedSlug}`]),
+		`https://n8n.test/mcp-servers/${slug}/preview`,
+	]);
 	servers.withProjects.mockImplementation(async (rows) =>
 		rows.map((server) => ({ server, project: { name: 'Marketing', type: 'team' as const } })),
 	);
@@ -81,8 +88,10 @@ function setup() {
 		refreshTokens,
 		drafts,
 		publishing,
+		files,
+		mock(),
 	);
-	return { service, servers, tools, connections, events, refreshTokens, drafts };
+	return { service, servers, tools, connections, events, refreshTokens, drafts, files };
 }
 
 describe('McpServersService telemetry', () => {
@@ -128,13 +137,35 @@ describe('McpServersService telemetry', () => {
 		});
 	});
 
-	it('emits no event and ends no connection when only the slug of the draft changes', async () => {
+	it('emits no event and keeps the server URL when only the slug of the draft changes', async () => {
 		const { service, events, connections, refreshTokens } = setup();
 
 		await service.update(PROJECT_ID, SERVER_ID, { slug: 'new-slug' }, ACTOR);
 
 		expect(events.emit).not.toHaveBeenCalled();
 		expect(connections.deleteForServer).not.toHaveBeenCalled();
+		expect(refreshTokens.deleteForResource).not.toHaveBeenCalledWith(
+			'https://n8n.test/mcp-servers/sales-tools',
+			expect.anything(),
+		);
+	});
+
+	it('ends the tokens of the old and the new Test URL in the save when the draft slug changes', async () => {
+		const { service, refreshTokens } = setup();
+
+		await service.update(PROJECT_ID, SERVER_ID, { slug: 'new-slug' }, ACTOR);
+
+		expect(refreshTokens.deleteForResource.mock.calls).toEqual([
+			['https://n8n.test/mcp-servers/sales-tools/preview', {}],
+			['https://n8n.test/mcp-servers/new-slug/preview', {}],
+		]);
+	});
+
+	it('ends no token when the draft slug stays', async () => {
+		const { service, refreshTokens } = setup();
+
+		await service.update(PROJECT_ID, SERVER_ID, { name: 'Renamed' }, ACTOR);
+
 		expect(refreshTokens.deleteForResource).not.toHaveBeenCalled();
 	});
 
@@ -155,6 +186,33 @@ describe('McpServersService telemetry', () => {
 			serverAgeSeconds: 1800,
 			toolCount: 5,
 		});
+	});
+
+	it('deletes the files of the server after the soft delete, because no cascade runs', async () => {
+		const { service, servers, tools, files } = setup();
+		servers.findInProject.mockResolvedValue(serverRow());
+		servers.softDelete.mockResolvedValue(true);
+		tools.countByVersions.mockResolvedValue(new Map());
+
+		await service.delete(PROJECT_ID, SERVER_ID, ACTOR);
+
+		expect(files.deleteAll).toHaveBeenCalledExactlyOnceWith({
+			projectId: PROJECT_ID,
+			serverId: SERVER_ID,
+		});
+		expect(servers.softDelete.mock.invocationCallOrder[0]).toBeLessThan(
+			files.deleteAll.mock.invocationCallOrder[0],
+		);
+	});
+
+	it('keeps the files when another request deleted the server between the lookup and the soft delete', async () => {
+		const { service, servers, files } = setup();
+		servers.findInProject.mockResolvedValue(serverRow());
+		servers.softDelete.mockResolvedValue(false);
+
+		await expect(service.delete(PROJECT_ID, SERVER_ID, ACTOR)).rejects.toThrow();
+
+		expect(files.deleteAll).not.toHaveBeenCalled();
 	});
 
 	it('emits only mcp-server-created on successful create (no failure event)', async () => {
